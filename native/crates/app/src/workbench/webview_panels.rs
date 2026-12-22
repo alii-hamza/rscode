@@ -313,6 +313,8 @@ impl Workbench {
         let view = webview.filter(|_| element.is_none()).map(Webview::view);
         let placed = panel.map(|panel| panel.bounds.clone());
         let shown = element.clone();
+        #[cfg(target_os = "macos")]
+        let page = webview.filter(|_| element.is_some()).map(Webview::view);
         div()
             .flex_1()
             .min_h_0()
@@ -322,6 +324,10 @@ impl Workbench {
                     move |bounds, window, cx| {
                         if let Some(view) = &view {
                             webview::place(view, window, bounds, cx);
+                        }
+                        #[cfg(target_os = "macos")]
+                        if let Some(page) = &page {
+                            webview::zoom_page(page, window);
                         }
                         if let Some(shown) = &shown {
                             shown.set_background(background, cx);
@@ -699,7 +705,9 @@ impl Workbench {
                 context.extend(arg.iter().map(|(key, value)| (key.clone(), value.clone())));
                 context.insert("webviewId".into(), json!(view_type));
                 arg.insert("webview".into(), json!(view_type));
-                let press = gpui::point(gpui::px(data["clientX"].as_f64().unwrap_or_default() as f32), gpui::px(data["clientY"].as_f64().unwrap_or_default() as f32));
+                let zoom = f64::from(window.zoom_factor());
+                let css_scale = panel.webview.as_ref().and_then(Webview::applied_zoom).map_or(1., |applied| (applied / zoom) as f32);
+                let press = gpui::point(gpui::px(data["clientX"].as_f64().unwrap_or_default() as f32 * css_scale), gpui::px(data["clientY"].as_f64().unwrap_or_default() as f32 * css_scale));
                 let anchor = Bounds::new(origin + press, gpui::Size::default());
                 self.webview_panels.context_menu_panel = Some(event.id.clone());
                 self.show_context_menu(crate::menus::MenuId::WebviewContext, &context, anchor, vec![Value::Object(arg)], window, cx);

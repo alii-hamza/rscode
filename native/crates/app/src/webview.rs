@@ -27,7 +27,7 @@ pub use linux::set_test_keyboard_window;
 #[cfg(target_os = "macos")]
 use macos::Native;
 #[cfg(target_os = "macos")]
-pub use macos::{ClipView, Retained, View, place, supported};
+pub use macos::{ClipView, Retained, View, place, supported, zoom_page};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
@@ -211,6 +211,14 @@ impl Webview {
 
     pub fn hide(&self) {
         self.native.hide();
+    }
+
+    /// The zoom factor reported by the native view when it may differ from `window.zoom_factor()` (Windows WebView2).
+    pub fn applied_zoom(&self) -> Option<f64> {
+        #[cfg(target_os = "windows")]
+        return self.native.applied_zoom();
+        #[cfg(not(target_os = "windows"))]
+        None
     }
 
     /// `webviewElement.ts` `focus`: the view takes the keyboard and the host page focuses its content frame.
