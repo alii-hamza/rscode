@@ -417,6 +417,36 @@ fn shared_or_reset_editor_window_follows_new_default_when_reopened_per_window(cx
     assert_eq!(zoom_levels(&reopened, cx), [3., 3.]);
 }
 
+/// Configured `1`, main override `2`, auxiliary window reset to `1`: saving emits `null`, and restoring keeps `1`
+/// (configured default) instead of inheriting the main window's override `2` and later persisting `2`.
+#[gpui::test]
+fn reset_editor_window_restores_configured_zoom_instead_of_main_override(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with_settings("zoom-reset-main-override", &["a.txt", "b.txt"], r#"{ "window.zoomLevel": 1 }"#, cx);
+    run(&workbench, "workbench.action.zoomReset", cx);
+    run(&workbench, "workbench.action.zoomIn", cx);
+    run(&workbench, "workbench.action.moveEditorToNewWindow", cx);
+    run_in(editor_window(&workbench, cx), &workbench, "workbench.action.zoomReset", cx);
+    let storage = workbench.update(cx, |workbench, _| {
+        workbench.save_editor_part_state();
+        workbench.workspace_storage.clone()
+    });
+    assert!(storage.lock().unwrap().get("memento/workbench.parts.editor").unwrap().contains(r#""zoomLevel":null"#));
+
+    let (_dir, restored, cx) = workbench_with_settings("zoom-reset-main-override-reopen", &["a.txt"], r#"{ "window.zoomLevel": 1 }"#, &mut cx.cx);
+    restored.update_in(cx, |workbench, window, cx| {
+        workbench.restore_zoom_level(Some(2.), window);
+        workbench.workspace_storage = storage;
+        workbench.restore_auxiliary_windows(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(zoom_levels(&restored, cx), [2., 1.]);
+    let resaved = restored.update(cx, |workbench, _| {
+        workbench.save_editor_part_state();
+        workbench.workspace_storage.lock().unwrap().get("memento/workbench.parts.editor").unwrap().to_string()
+    });
+    assert!(resaved.contains(r#""zoomLevel":null"#));
+}
+
 /// titlebarPart.ts `IsCompactTitleBarContext`: an editor window's title bar is compact while the window is, which hides
 /// the Command Center and Navigation Controls toggles of its context menu (`!isCompactTitleBar`); the main window's
 /// title bar is never compact.

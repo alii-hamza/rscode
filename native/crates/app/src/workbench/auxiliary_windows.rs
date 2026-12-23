@@ -641,13 +641,14 @@ impl Workbench {
             let group = self.editors.add_group(false);
             self.editor_groups.parked.push((part, PartLayout::auxiliary(group, f32::from(bounds.size.width), f32::from(bounds.size.height))));
             // Before window zoom every editor window was stored with the integer 0; a level of its own is a float (or nonzero).
-            // When `window.zoomPerWindow` is off, restored editor windows follow the configured setting instead.
+            // A stored `null`/absent default marker follows the configured setting rather than the main window's override;
+            // when `window.zoomPerWindow` is off, restored editor windows always follow the configured setting.
             let zoom_level = if self.zoom_per_window() {
-                let own_level = match stored.get("zoomLevel") {
-                    Some(Value::Number(number)) if number.is_f64() || number.as_i64() != Some(0) => number.as_f64(),
-                    _ => None,
-                };
-                own_level.map_or_else(|| self.current_zoom_level(), crate::windows_state::clamp_zoom_level)
+                match stored.get("zoomLevel") {
+                    Some(Value::Number(number)) if !number.is_f64() && number.as_i64() == Some(0) => self.current_zoom_level(),
+                    Some(Value::Number(number)) => number.as_f64().map_or_else(|| self.configured_zoom_level(), crate::windows_state::clamp_zoom_level),
+                    _ => self.configured_zoom_level(),
+                }
             } else {
                 self.configured_zoom_level()
             };

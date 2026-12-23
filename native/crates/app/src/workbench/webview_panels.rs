@@ -567,7 +567,17 @@ impl Workbench {
         let (sender, mut receiver) = unbounded();
         cx.spawn_in(window, async move |workbench, cx| {
             while let Some(event) = receiver.next().await {
-                if workbench.update_in(cx, |workbench, window, cx| workbench.handle_webview_event(event, window, cx)).is_err() {
+                let target = (event.channel == "did-context-menu")
+                    .then(|| workbench.read_with(cx, |workbench, _| workbench.webview_panel_window(&event.id)).ok().flatten())
+                    .flatten();
+                let handled = match target {
+                    Some(target) => {
+                        let _ = target.update(cx, |_, window, cx| workbench.update(cx, |workbench, cx| workbench.handle_webview_event(event, window, cx)));
+                        workbench.upgrade().is_some()
+                    }
+                    None => workbench.update_in(cx, |workbench, window, cx| workbench.handle_webview_event(event, window, cx)).is_ok(),
+                };
+                if !handled {
                     break;
                 }
             }
@@ -971,6 +981,12 @@ impl Workbench {
     pub(super) fn webview_editor_group(&self, handle: &str) -> Option<(u32, usize)> {
         let panel = self.webview_panels.panels.iter().find(|panel| panel.handle == handle)?;
         self.groups_including_modal().find_map(|group| self.editors.group_tabs(group).0.iter().position(|editor| panel.shows(editor)).map(|index| (group, index)))
+    }
+
+    /// The window currently displaying `handle`, when it is open in an editor group.
+    pub(super) fn webview_panel_window(&self, handle: &str) -> Option<gpui::AnyWindowHandle> {
+        let (group, _) = self.webview_editor_group(handle)?;
+        self.group_window(group)
     }
 }
 

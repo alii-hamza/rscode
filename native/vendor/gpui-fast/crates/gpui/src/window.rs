@@ -6882,11 +6882,12 @@ impl Window {
         cx: &mut App,
     ) -> DispatchEventResult {
         // The press nowhere is told by its exact position, which is no place in the window.
-        let event = if crate::fast::beyond_window::outside_press::is(&event) {
-            event
-        } else {
-            event.scale_positions(1.0 / self.zoom_factor)
-        };
+        let event =
+            if self.zoom_factor == 1.0 || crate::fast::beyond_window::outside_press::is(&event) {
+                event
+            } else {
+                event.scale_positions(1.0 / self.zoom_factor)
+            };
         self.dispatch_event(event, cx)
     }
 
