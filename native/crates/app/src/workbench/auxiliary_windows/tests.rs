@@ -355,6 +355,29 @@ fn shared_zoom_from_an_editor_window_zooms_every_window(cx: &mut TestAppContext)
     assert!(std::fs::read_to_string(dir.join("User/settings.json")).unwrap().contains(r#""window.zoomLevel": 1"#));
 }
 
+#[gpui::test]
+fn restored_editor_window_follows_configured_zoom_when_shared_mode_is_on(cx: &mut TestAppContext) {
+    let (_dir, workbench, cx) = workbench_with_settings("zoom-shared-save", &["a.txt", "b.txt"], r#"{ "window.zoomLevel": 1 }"#, cx);
+    run(&workbench, "workbench.action.zoomReset", cx);
+    run(&workbench, "workbench.action.moveEditorToNewWindow", cx);
+    let handle = editor_window(&workbench, cx);
+    run_in(handle, &workbench, "workbench.action.zoomIn", cx);
+    run_in(handle, &workbench, "workbench.action.zoomIn", cx);
+    let storage = workbench.update(cx, |workbench, _| {
+        workbench.save_editor_part_state();
+        workbench.workspace_storage.clone()
+    });
+
+    let (_dir, restored, cx) = workbench_with_settings("zoom-shared-restore", &["a.txt"], r#"{ "window.zoomPerWindow": false, "window.zoomLevel": 1 }"#, &mut cx.cx);
+    restored.update_in(cx, |workbench, window, cx| {
+        workbench.restore_zoom_level(Some(3.), window);
+        workbench.workspace_storage = storage;
+        workbench.restore_auxiliary_windows(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(zoom_levels(&restored, cx), [1., 1.]);
+}
+
 /// titlebarPart.ts `IsCompactTitleBarContext`: an editor window's title bar is compact while the window is, which hides
 /// the Command Center and Navigation Controls toggles of its context menu (`!isCompactTitleBar`); the main window's
 /// title bar is never compact.

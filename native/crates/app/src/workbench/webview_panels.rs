@@ -694,6 +694,7 @@ impl Workbench {
             "did-context-menu" => {
                 // webviewElement.ts: the menu at the press, with the `data-vscode-context` keys and the webview id.
                 let (view_type, origin) = (panel.view_type.clone(), panel.bounds.get().origin);
+                let css_scale = context_menu_css_scale(panel.webview.as_ref().and_then(Webview::applied_zoom), window.zoom_factor());
                 if let Some(webview) = &mut panel.webview {
                     webview.send("set-context-menu-visible", json!({ "visible": true }));
                     // Before the menu takes the keyboard, which clears the selection on WebKit.
@@ -705,9 +706,7 @@ impl Workbench {
                 context.extend(arg.iter().map(|(key, value)| (key.clone(), value.clone())));
                 context.insert("webviewId".into(), json!(view_type));
                 arg.insert("webview".into(), json!(view_type));
-                let zoom = f64::from(window.zoom_factor());
-                let css_scale = panel.webview.as_ref().and_then(Webview::applied_zoom).map_or(1., |applied| (applied / zoom) as f32);
-                let press = gpui::point(gpui::px(data["clientX"].as_f64().unwrap_or_default() as f32 * css_scale), gpui::px(data["clientY"].as_f64().unwrap_or_default() as f32 * css_scale));
+                let press = context_menu_press(&data, css_scale);
                 let anchor = Bounds::new(origin + press, gpui::Size::default());
                 self.webview_panels.context_menu_panel = Some(event.id.clone());
                 self.show_context_menu(crate::menus::MenuId::WebviewContext, &context, anchor, vec![Value::Object(arg)], window, cx);
@@ -1147,6 +1146,17 @@ pub(super) fn over_webviews(overlay: impl IntoElement) -> gpui::AnyElement {
     }
 }
 
+/// Converts webview CSS pixel coordinates to GPUI window pixels when the native view's applied zoom differs from
+/// `window_zoom` (Windows WebView2 clamping/refusal); `1.0` when they match or off Windows.
+fn context_menu_css_scale(applied_zoom: Option<f64>, window_zoom: f32) -> f32 {
+    let zoom = f64::from(window_zoom.max(f32::EPSILON));
+    applied_zoom.map_or(1., |applied| (applied / zoom) as f32)
+}
+
+fn context_menu_press(data: &Value, css_scale: f32) -> gpui::Point<gpui::Pixels> {
+    gpui::point(gpui::px(data["clientX"].as_f64().unwrap_or_default() as f32 * css_scale), gpui::px(data["clientY"].as_f64().unwrap_or_default() as f32 * css_scale))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1304,6 +1314,19 @@ mod tests {
             let claimed = workbench.update_in(cx, |workbench, window, cx| workbench.custom_text_editor_undo(id, |_| None, window, cx).is_some());
             assert!(!claimed, "{id}");
         }
+    }
+
+    #[test]
+    fn context_menu_coordinates_scale_only_when_applied_zoom_differs() {
+        let data = json!({ "clientX": 120, "clientY": 60 });
+        assert_eq!(context_menu_css_scale(None, 1.0), 1.0);
+        assert_eq!(context_menu_css_scale(None, 1.2), 1.0);
+        assert!((context_menu_css_scale(Some(1.0), 1.0) - 1.0).abs() < 1e-6);
+        assert!((context_menu_css_scale(Some(1.2), 1.2) - 1.0).abs() < 1e-6);
+        assert_eq!(context_menu_press(&data, context_menu_css_scale(Some(1.2), 1.2)), gpui::point(gpui::px(120.), gpui::px(60.)));
+        let clamped_scale = context_menu_css_scale(Some(0.5), 0.25);
+        assert!((clamped_scale - 2.0).abs() < 1e-6);
+        assert_eq!(context_menu_press(&data, clamped_scale), gpui::point(gpui::px(240.), gpui::px(120.)));
     }
 
     /// webviewElement.ts `did-context-menu`: `MenuId.WebviewContext` in the press's `data-vscode-context` keys and

@@ -65,9 +65,12 @@ impl Workbench {
         self.zoom_level.unwrap_or_else(|| self.configured_zoom_level())
     }
 
-    /// windowImpl.ts `getZoomLevel` of a window that loads: its own `level`, else the setting.
+    /// Restores a loading window's zoom level: its own `level` when `window.zoomPerWindow` is on, else the
+    /// configured `window.zoomLevel` (so shared mode is enforced on startup restore).
     pub(crate) fn restore_zoom_level(&mut self, level: Option<f64>, window: &mut Window) {
-        self.zoom_level = level;
+        let per_window = self.zoom_per_window();
+        self.zoom_level = per_window.then_some(level).flatten();
+        self.last_configured_zoom = (self.configured_zoom_level(), per_window);
         apply_zoom(self.current_zoom_level(), window);
     }
 
@@ -157,6 +160,15 @@ mod tests {
     use crate::theme::load_theme;
     use crate::workbench::Workbench;
 
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("rscode-window-zoom-{name}-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     fn workbench(cx: &mut TestAppContext) -> (gpui::Entity<Workbench>, &mut VisualTestContext) {
         workbench_with("default", "{}", None, cx)
     }
@@ -166,8 +178,7 @@ mod tests {
         let app_root = Path::new(env!("VSCODE_SRC")).to_path_buf();
         let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
         let theme = load_theme(&[themes], "Dark Modern").unwrap();
-        let dir = std::env::temp_dir().join(format!("rscode-window-zoom-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = temp_dir(name);
         std::fs::create_dir_all(dir.join("User")).unwrap();
         std::fs::write(dir.join("User/settings.json"), user).unwrap();
         let workspace = folder.map(|settings| {
@@ -227,16 +238,28 @@ mod tests {
     fn shared_zoom_step_reads_the_configured_setting_over_a_stale_window_zoom(cx: &mut TestAppContext) {
         let (workbench, cx) = workbench_with("shared-stale", r#"{ "window.zoomPerWindow": false }"#, None, cx);
         let user_settings = workbench.read_with(cx, |workbench, _| workbench.settings.lock().unwrap().user_home().join("settings.json"));
+        // Seed a stale window-level cache directly because `restore_zoom_level` enforces shared mode on restore.
+        workbench.update(cx, |workbench, _| workbench.zoom_level = Some(0.));
         std::fs::write(&user_settings, r#"{ "window.zoomPerWindow": false, "window.zoomLevel": 2 }"#).unwrap();
         // Reload settings without firing `configuration_changed` so the window still displays level 0.
         workbench.update(cx, |workbench, _| {
             let _ = workbench.settings.lock().unwrap().reload_changed_files();
         });
-        assert_eq!(zoom(cx, &workbench).0, 0.);
+        assert_eq!(zoom(cx, &workbench), (0., 1.));
         assert_eq!(workbench.read_with(cx, |workbench, _| workbench.configured_zoom_level()), 2.);
 
         run(&workbench, "workbench.action.zoomIn", cx);
         assert_eq!(zoom(cx, &workbench), (3., crate::windows_state::zoom_level_to_factor(3.)));
+    }
+
+    /// Startup restore must not let a persisted per-window zoom level override `window.zoomPerWindow: false`.
+    #[gpui::test]
+    fn restore_zoom_level_enforces_shared_mode_over_saved_level(cx: &mut TestAppContext) {
+        let (workbench, cx) = workbench_with("restore-shared", r#"{ "window.zoomPerWindow": false, "window.zoomLevel": 1 }"#, None, cx);
+        workbench.update_in(cx, |workbench, window, _| workbench.restore_zoom_level(Some(4.), window));
+        assert_eq!(zoom(cx, &workbench), (1., crate::windows_state::zoom_level_to_factor(1.)));
+        assert_eq!(workbench.read_with(cx, |workbench, _| workbench.zoom_level), None);
+        assert_eq!(workbench.read_with(cx, |workbench, _| workbench.last_configured_zoom), (1., false));
     }
 
     /// Matches VS Code `windowActions.ts` (`updateValue('window.zoomLevel', level)` without a target): when a folder
@@ -322,7 +345,7 @@ mod tests {
     #[gpui::test]
     fn the_default_shortcuts_zoom_the_window(cx: &mut TestAppContext) {
         let (workbench, cx) = workbench(cx);
-        let no_user_keybindings = std::env::temp_dir().join("rscode-window-zoom-no-keybindings.json");
+        let no_user_keybindings = temp_dir("shortcuts").join("keybindings.json");
         workbench.update(cx, |workbench, _| workbench.load_keybindings(crate::keybindings::default_keybindings(&[]), no_user_keybindings));
         cx.simulate_keystrokes(&crate::keybindings::primary_keys("secondary-="));
         assert_eq!(zoom(cx, &workbench).0, 1.);

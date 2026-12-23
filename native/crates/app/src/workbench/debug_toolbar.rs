@@ -401,10 +401,11 @@ impl Workbench {
             return;
         }
         let window_width = f32::from(window.viewport_size().width);
+        let y_max = self.debug_toolbar_y_max(window);
         let drag = self.debug_view.toolbar_drag.as_mut().expect("checked above");
         let x = drag.start.0 + (f32::from(event.position.x) - drag.origin.0) / window_width;
         let y = drag.start.1 + f32::from(event.position.y) - drag.origin.1;
-        drag.current = (x.clamp(0., 1.), y.clamp(0., self.debug_toolbar_y_max(window)));
+        drag.current = (x.clamp(0., 1.), y.clamp(0., y_max));
         cx.notify();
     }
 

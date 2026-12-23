@@ -570,6 +570,46 @@ mod tests {
     }
 
     #[gpui::test]
+    fn hit_test_native_view_scales_platform_position_by_zoom(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        let id = window
+            .update(cx, |view, _, _| view.native_view.0.id)
+            .unwrap();
+        cx.run_until_parked();
+
+        for zoom in [2.0_f32, 0.5_f32] {
+            window
+                .update(cx, |_, window, cx| {
+                    window.set_zoom_factor(zoom);
+                    window.draw(cx).clear(cx);
+                })
+                .unwrap();
+
+            assert_eq!(
+                platform_window.hit_test_native_view(point(px(75.), px(75.)) * zoom),
+                Some(id)
+            );
+            assert_eq!(
+                platform_window.hit_test_native_view(point(px(25.), px(25.)) * zoom),
+                None
+            );
+            assert_eq!(
+                platform_window.hit_test_native_view(point(px(150.), px(150.)) * zoom),
+                None
+            );
+            assert_eq!(
+                platform_window.hit_test_native_view(point(px(60.), px(10.)) * zoom),
+                Some(id)
+            );
+            assert_eq!(
+                platform_window.hit_test_native_view(point(px(90.), px(90.)) * zoom),
+                None
+            );
+        }
+    }
+
+    #[gpui::test]
     fn mouse_press_on_a_native_view_reaches_nothing_behind_it(cx: &mut TestAppContext) {
         let window = open_window(cx);
         cx.run_until_parked();

@@ -3656,7 +3656,16 @@ impl Window {
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
-        self.platform_window.insets()
+        let insets = self.platform_window.insets();
+        if self.zoom_factor == 1.0 {
+            return insets;
+        }
+        let scale = 1.0 / self.zoom_factor;
+        WindowInsets {
+            safe_area: insets.safe_area.map(|&pixels| pixels * scale),
+            ime: insets.ime.map(|&pixels| pixels * scale),
+            corner_radii: insets.corner_radii.map(|&pixels| pixels * scale),
+        }
     }
 
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
@@ -3740,7 +3749,11 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        let bounds = self.platform_window.visual_viewport_bounds();
+        if self.zoom_factor == 1.0 {
+            return bounds;
+        }
+        bounds.map(|pixels| pixels * (1.0 / self.zoom_factor))
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3748,7 +3761,7 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = self.insets().effective();
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -10476,6 +10489,74 @@ mod tests {
             zoomed_root.expect("the root is drawn").size,
             zoomed_viewport
         );
+    }
+
+    #[gpui::test]
+    fn test_zoom_factor_scales_visual_viewport_and_insets(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let platform_window = cx.test_window(window.into());
+        platform_window.simulate_resize(size(px(400.), px(800.)));
+
+        // Unobscured at zoom 0.5: platform 400x800 becomes window 800x1600.
+        window
+            .update(cx, |_, window, _| {
+                window.set_zoom_factor(0.5);
+                let expected = Bounds::new(Point::default(), size(px(800.), px(1600.)));
+                assert_eq!(window.viewport_size(), expected.size);
+                assert_eq!(window.visual_viewport_bounds(), expected);
+                assert_eq!(window.fully_visible_bounds(), expected);
+            })
+            .unwrap();
+
+        let visual_bounds = Bounds::new(point(px(10.), px(40.)), size(px(380.), px(460.)));
+        let insets = crate::WindowInsets {
+            safe_area: crate::Edges {
+                top: px(60.),
+                right: px(20.),
+                bottom: px(30.),
+                left: px(-10.),
+            },
+            ime: crate::Edges {
+                bottom: px(350.),
+                ..Default::default()
+            },
+            corner_radii: crate::Corners {
+                top_left: px(16.),
+                top_right: px(12.),
+                bottom_right: px(8.),
+                bottom_left: px(4.),
+            },
+        };
+        platform_window.simulate_visual_viewport_change(visual_bounds);
+        platform_window.simulate_insets_change(insets.clone());
+
+        for (zoom, expected_visual, expected_visible) in [
+            (
+                0.5_f32,
+                Bounds::new(point(px(20.), px(80.)), size(px(760.), px(920.))),
+                Bounds::new(point(px(20.), px(120.)), size(px(740.), px(780.))),
+            ),
+            (
+                2.0_f32,
+                Bounds::new(point(px(5.), px(20.)), size(px(190.), px(230.))),
+                Bounds::new(point(px(5.), px(30.)), size(px(185.), px(195.))),
+            ),
+        ] {
+            let scale = 1.0 / zoom;
+            let expected_insets = crate::WindowInsets {
+                safe_area: insets.safe_area.map(|&pixels| pixels * scale),
+                ime: insets.ime.map(|&pixels| pixels * scale),
+                corner_radii: insets.corner_radii.map(|&pixels| pixels * scale),
+            };
+            window
+                .update(cx, |_, window, _| {
+                    window.set_zoom_factor(zoom);
+                    assert_eq!(window.insets(), expected_insets);
+                    assert_eq!(window.visual_viewport_bounds(), expected_visual);
+                    assert_eq!(window.fully_visible_bounds(), expected_visible);
+                })
+                .unwrap();
+        }
     }
 
     #[gpui::test]
