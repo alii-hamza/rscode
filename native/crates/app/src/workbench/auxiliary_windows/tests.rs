@@ -378,6 +378,45 @@ fn restored_editor_window_follows_configured_zoom_when_shared_mode_is_on(cx: &mu
     assert_eq!(zoom_levels(&restored, cx), [1., 1.]);
 }
 
+#[gpui::test]
+fn shared_or_reset_editor_window_follows_new_default_when_reopened_per_window(cx: &mut TestAppContext) {
+    let (_dir, shared, cx) = workbench_with_settings("zoom-own-shared", &["a.txt", "b.txt"], r#"{ "window.zoomPerWindow": false, "window.zoomLevel": 1 }"#, cx);
+    run(&shared, "workbench.action.moveEditorToNewWindow", cx);
+    run_in(editor_window(&shared, cx), &shared, "workbench.action.zoomIn", cx);
+    let shared_storage = shared.update(cx, |workbench, _| {
+        workbench.save_editor_part_state();
+        workbench.workspace_storage.clone()
+    });
+    assert!(shared_storage.lock().unwrap().get("memento/workbench.parts.editor").unwrap().contains(r#""zoomLevel":null"#));
+    let (_dir, reopened, cx) = workbench_with("zoom-own-shared-reopen", &["a.txt"], &mut cx.cx);
+    reopened.update(cx, |workbench, cx| {
+        workbench.workspace_storage = shared_storage;
+        workbench.restore_auxiliary_windows(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(zoom_levels(&reopened, cx), [0., 0.]);
+
+    let (_dir, reset, cx) = workbench_with_settings("zoom-own-reset", &["a.txt", "b.txt"], r#"{ "window.zoomLevel": 1 }"#, &mut cx.cx);
+    run(&reset, "workbench.action.zoomReset", cx);
+    run(&reset, "workbench.action.moveEditorToNewWindow", cx);
+    let handle = editor_window(&reset, cx);
+    run_in(handle, &reset, "workbench.action.zoomIn", cx);
+    run_in(handle, &reset, "workbench.action.zoomReset", cx);
+    let reset_storage = reset.update(cx, |workbench, _| {
+        workbench.save_editor_part_state();
+        workbench.workspace_storage.clone()
+    });
+    assert!(reset_storage.lock().unwrap().get("memento/workbench.parts.editor").unwrap().contains(r#""zoomLevel":null"#));
+    let (_dir, reopened, cx) = workbench_with_settings("zoom-own-reset-reopen", &["a.txt"], r#"{ "window.zoomLevel": 3 }"#, &mut cx.cx);
+    run(&reopened, "workbench.action.zoomReset", cx);
+    reopened.update(cx, |workbench, cx| {
+        workbench.workspace_storage = reset_storage;
+        workbench.restore_auxiliary_windows(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(zoom_levels(&reopened, cx), [3., 3.]);
+}
+
 /// titlebarPart.ts `IsCompactTitleBarContext`: an editor window's title bar is compact while the window is, which hides
 /// the Command Center and Navigation Controls toggles of its context menu (`!isCompactTitleBar`); the main window's
 /// title bar is never compact.

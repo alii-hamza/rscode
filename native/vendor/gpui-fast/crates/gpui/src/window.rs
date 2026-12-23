@@ -10494,7 +10494,7 @@ mod tests {
     #[gpui::test]
     fn test_zoom_factor_scales_visual_viewport_and_insets(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| EmptyView);
-        let platform_window = cx.test_window(window.into());
+        let mut platform_window = cx.test_window(window.into());
         platform_window.simulate_resize(size(px(400.), px(800.)));
 
         // Unobscured at zoom 0.5: platform 400x800 becomes window 800x1600.

@@ -602,13 +602,16 @@ impl Workbench {
         }
         let parts: Vec<(u32, Bounds<Pixels>)> = self.auxiliary_windows.windows.iter().map(|window| (window.part, window.bounds.get())).collect();
         let mut auxiliary = Vec::new();
+        // Match `set_main_zoom_level`: persist only an explicit per-window override, never a shared or reset default.
+        let per_window_default = self.zoom_per_window().then(|| self.configured_zoom_level());
         for (part, bounds) in &parts {
             let state = self.in_part(*part, |workbench| workbench.part_state(*part));
             let value = |pixels: Pixels| f32::from(pixels).round() as i64;
+            let zoom_level = per_window_default.and_then(|default| self.auxiliary_windows.zoom_level(*part).filter(|level| *level != default));
             auxiliary.push(json!({
                 "state": state,
                 "bounds": { "x": value(bounds.origin.x), "y": value(bounds.origin.y), "width": value(bounds.size.width), "height": value(bounds.size.height) },
-                "zoomLevel": self.auxiliary_windows.zoom_level(*part),
+                "zoomLevel": zoom_level,
                 "compact": self.is_compact_part(*part),
             }));
         }

@@ -1147,10 +1147,11 @@ pub(super) fn over_webviews(overlay: impl IntoElement) -> gpui::AnyElement {
 }
 
 /// Converts webview CSS pixel coordinates to GPUI window pixels when the native view's applied zoom differs from
-/// `window_zoom` (Windows WebView2 clamping/refusal); `1.0` when they match or off Windows.
+/// `window_zoom` (Windows WebView2 clamping/refusal); `1.0` when they match (within `1e-4`, matching
+/// `webview/windows.rs`) or off Windows.
 fn context_menu_css_scale(applied_zoom: Option<f64>, window_zoom: f32) -> f32 {
     let zoom = f64::from(window_zoom.max(f32::EPSILON));
-    applied_zoom.map_or(1., |applied| (applied / zoom) as f32)
+    applied_zoom.filter(|applied| (applied - zoom).abs() > 1e-4).map_or(1., |applied| (applied / zoom) as f32)
 }
 
 fn context_menu_press(data: &Value, css_scale: f32) -> gpui::Point<gpui::Pixels> {
