@@ -59,10 +59,10 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
     {
         return None;
     }
-    let scale = window.scale_factor();
+    let scale = window.rendered_scale_factor;
     // The platform knows nothing of the UI zoom: what it is handed is in its
     // own pixels, not the window's.
-    let zoom = window.zoom_factor();
+    let zoom = window.rendered_zoom_factor;
     let to_platform = |bounds: Bounds<Pixels>| bounds.map(|pixels| pixels * zoom);
     let scene = &window.rendered_frame.scene;
     let host = window.platform_window.popup_host()?;

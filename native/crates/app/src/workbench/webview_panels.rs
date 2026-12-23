@@ -983,8 +983,13 @@ impl Workbench {
         self.groups_including_modal().find_map(|group| self.editors.group_tabs(group).0.iter().position(|editor| panel.shows(editor)).map(|index| (group, index)))
     }
 
-    /// The window currently displaying `handle`, when it is open in an editor group.
+    /// The window currently displaying `handle`: the main window when the modal group shows it, else its editor
+    /// group's.
     pub(super) fn webview_panel_window(&self, handle: &str) -> Option<gpui::AnyWindowHandle> {
+        let panel = self.webview_panels.panels.iter().find(|panel| panel.handle == handle)?;
+        if self.modal_active_editor().is_some_and(|modal| panel.shows(modal)) {
+            return self.auxiliary_windows.main_window;
+        }
         let (group, _) = self.webview_editor_group(handle)?;
         self.group_window(group)
     }

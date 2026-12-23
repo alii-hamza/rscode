@@ -1646,6 +1646,11 @@ pub struct Window {
     /// `viewport_size` is the platform content size divided by it, so the whole UI scales and
     /// reflows like a zoomed web page.
     zoom_factor: f32,
+    /// The zoom and scale factors `rendered_frame` was drawn with, kept distinct from the live
+    /// fields so input, hit-testing, IME, and popup presentation stay aligned with the displayed
+    /// frame between `set_zoom_factor` / `bounds_changed` and the next `draw` swap.
+    pub(crate) rendered_zoom_factor: f32,
+    pub(crate) rendered_scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2866,6 +2871,8 @@ impl Window {
             capslock,
             scale_factor,
             zoom_factor: 1.0,
+            rendered_zoom_factor: 1.0,
+            rendered_scale_factor: scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -4494,6 +4501,8 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        self.rendered_zoom_factor = self.zoom_factor;
+        self.rendered_scale_factor = self.scale_factor;
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
@@ -6882,12 +6891,12 @@ impl Window {
         cx: &mut App,
     ) -> DispatchEventResult {
         // The press nowhere is told by its exact position, which is no place in the window.
-        let event =
-            if self.zoom_factor == 1.0 || crate::fast::beyond_window::outside_press::is(&event) {
-                event
-            } else {
-                event.scale_positions(1.0 / self.zoom_factor)
-            };
+        let zoom = self.rendered_zoom_factor;
+        let event = if zoom == 1.0 || crate::fast::beyond_window::outside_press::is(&event) {
+            event
+        } else {
+            event.scale_positions(1.0 / zoom)
+        };
         self.dispatch_event(event, cx)
     }
 
@@ -8071,7 +8080,7 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
-                    let bounds = bounds.map(|pixels| pixels * window.zoom_factor);
+                    let bounds = bounds.map(|pixels| pixels * window.rendered_zoom_factor);
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
@@ -10490,6 +10499,51 @@ mod tests {
             zoomed_root.expect("the root is drawn").size,
             zoomed_viewport
         );
+    }
+
+    #[gpui::test]
+    fn test_dispatch_platform_input_uses_rendered_zoom_until_next_draw(cx: &mut TestAppContext) {
+        let seen = Rc::new(Cell::new(None));
+        struct PressView(Rc<Cell<Option<Point<Pixels>>>>);
+        impl Render for PressView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let seen = self.0.clone();
+                div()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Left, move |event, _, _| {
+                        seen.set(Some(event.position));
+                    })
+            }
+        }
+
+        let window = cx.add_window({
+            let seen = seen.clone();
+            move |_, _| PressView(seen)
+        });
+        let handle: AnyWindowHandle = window.into();
+        let press_at_100_60 = || {
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: point(px(100.), px(60.)),
+                ..Default::default()
+            })
+        };
+
+        cx.update_window(handle, |_, window, cx| {
+            window.set_zoom_factor(2.0);
+            window.draw(cx).clear(cx);
+            window.set_zoom_factor(1.0);
+            window.dispatch_platform_input(press_at_100_60(), cx);
+        })
+        .unwrap();
+        assert_eq!(seen.get(), Some(point(px(50.), px(30.))));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_platform_input(press_at_100_60(), cx);
+        })
+        .unwrap();
+        assert_eq!(seen.get(), Some(point(px(100.), px(60.))));
     }
 
     #[gpui::test]

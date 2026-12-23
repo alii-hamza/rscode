@@ -2316,7 +2316,7 @@ impl PlatformInputHandler {
             .update(|window, cx| {
                 self.handler
                     .bounds_for_range(range_utf16, window, cx)
-                    .map(|bounds| bounds.map(|pixels| pixels * window.zoom_factor()))
+                    .map(|bounds| bounds.map(|pixels| pixels * window.rendered_zoom_factor))
             })
             .ok()
             .flatten()
@@ -2325,7 +2325,7 @@ impl PlatformInputHandler {
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
         self.cx
             .update(|window, cx| {
-                let zoom = window.zoom_factor();
+                let zoom = window.rendered_zoom_factor;
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
                     .into_iter()
@@ -2406,7 +2406,7 @@ impl PlatformInputHandler {
         self.cx
             .update(|window, cx| {
                 self.handler.character_index_for_point(
-                    point * (1.0 / window.zoom_factor()),
+                    point * (1.0 / window.rendered_zoom_factor),
                     window,
                     cx,
                 )
@@ -2431,7 +2431,7 @@ impl PlatformInputHandler {
             .update(|window, cx| {
                 self.handler
                     .element_bounds(window, cx)
-                    .map(|bounds| bounds.map(|pixels| pixels * window.zoom_factor()))
+                    .map(|bounds| bounds.map(|pixels| pixels * window.rendered_zoom_factor))
             })
             .ok()
             .flatten()
@@ -4657,8 +4657,11 @@ mod tests {
             .unwrap();
 
         for zoom in [2.0_f32, 0.5_f32] {
-            cx.update_window(handle, |_, window, _| window.set_zoom_factor(zoom))
-                .unwrap();
+            cx.update_window(handle, |_, window, cx| {
+                window.set_zoom_factor(zoom);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
             assert_eq!(
                 input_handler.bounds_for_range(1..1),
                 Some(bounds.map(|pixels| pixels * zoom))
