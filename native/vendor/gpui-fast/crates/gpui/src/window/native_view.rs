@@ -409,9 +409,9 @@ impl Window {
 mod tests {
     use super::*;
     use crate::{
-        Context, Entity, FocusHandle, InputHandler, KeyBinding, Keystroke, Modifiers, MouseButton,
-        Render, ScaledPixels, TestAppContext, UTF16Selection, VisualTestContext, WindowHandle,
-        canvas, point, prelude::*, px, rgb,
+        AnyWindowHandle, Context, Entity, FocusHandle, InputHandler, KeyBinding, Keystroke,
+        Modifiers, MouseButton, Render, ScaledPixels, TestAppContext, UTF16Selection,
+        VisualTestContext, WindowHandle, canvas, point, prelude::*, px, rgb,
     };
     use std::ops::Range;
 
@@ -572,19 +572,19 @@ mod tests {
     #[gpui::test]
     fn hit_test_native_view_scales_platform_position_by_zoom(cx: &mut TestAppContext) {
         let window = open_window(cx);
-        let platform_window = cx.test_window(window.into());
+        let handle: AnyWindowHandle = window.into();
+        let platform_window = cx.test_window(handle);
         let id = window
             .update(cx, |view, _, _| view.native_view.0.id)
             .unwrap();
         cx.run_until_parked();
 
         for zoom in [2.0_f32, 0.5_f32] {
-            window
-                .update(cx, |_, window, cx| {
-                    window.set_zoom_factor(zoom);
-                    window.draw(cx).clear(cx);
-                })
-                .unwrap();
+            cx.update_window(handle, |_, window, cx| {
+                window.set_zoom_factor(zoom);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
 
             assert_eq!(
                 platform_window.hit_test_native_view(point(px(75.), px(75.)) * zoom),
@@ -612,32 +612,28 @@ mod tests {
     #[gpui::test]
     fn hit_test_native_view_uses_rendered_zoom_until_next_draw(cx: &mut TestAppContext) {
         let window = open_window(cx);
-        let platform_window = cx.test_window(window.into());
+        let handle: AnyWindowHandle = window.into();
+        let platform_window = cx.test_window(handle);
         let id = window
             .update(cx, |view, _, _| view.native_view.0.id)
             .unwrap();
         cx.run_until_parked();
 
-        window
-            .update(cx, |_, window, cx| {
-                window.set_zoom_factor(2.0);
-                window.draw(cx).clear(cx);
-                window.set_zoom_factor(1.0);
-            })
-            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.set_zoom_factor(2.0);
+            window.draw(cx).clear(cx);
+            window.set_zoom_factor(1.0);
 
-        // Still hit-testing the frame drawn at zoom 2.0.
-        assert_eq!(
-            platform_window.hit_test_native_view(point(px(150.), px(150.))),
-            Some(id)
-        );
-        assert_eq!(
-            platform_window.hit_test_native_view(point(px(70.), px(70.))),
-            None
-        );
+            // Still hit-testing the frame drawn at zoom 2.0, before the update ends.
+            assert_eq!(
+                window.hit_test_native_view(point(px(150.), px(150.))),
+                Some(id)
+            );
+            assert_eq!(window.hit_test_native_view(point(px(70.), px(70.))), None);
+        })
+        .unwrap();
 
-        window
-            .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         assert_eq!(
             platform_window.hit_test_native_view(point(px(150.), px(150.))),

@@ -3581,7 +3581,10 @@ impl Window {
         }
         self.viewport_size = zoomed_size(self.platform_window.content_size(), self.zoom_factor);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position() * (1.0 / self.zoom_factor);
+        // The platform reports display pixels; keep the pointer in the rendered frame's
+        // coordinates, as `dispatch_platform_input` does, until the next `draw` reprojects it.
+        self.mouse_position =
+            self.platform_window.mouse_position() * (1.0 / self.rendered_zoom_factor);
 
         self.refresh();
 
@@ -3975,7 +3978,8 @@ impl Window {
         self.zoom_factor = zoom_factor;
         self.scale_factor = self.platform_window.scale_factor() * zoom_factor;
         self.viewport_size = zoomed_size(self.platform_window.content_size(), zoom_factor);
-        self.mouse_position = self.platform_window.mouse_position() * (1.0 / zoom_factor);
+        // `mouse_position` stays in the rendered frame's coordinates until the next `draw`
+        // reprojects it, so input and hit-testing keep matching the displayed frame.
         if let Some(layout_engine) = self.layout_engine.as_mut() {
             layout_engine.clear_layout_cache();
         }
@@ -4677,6 +4681,13 @@ impl Window {
     }
 
     fn draw_roots(&mut self, cx: &mut App) {
+        // The stored pointer is in the rendered frame's coordinates; the frame about to be
+        // constructed uses the live zoom factor, so reproject it first. Input dispatched since
+        // the zoom change was scaled by `rendered_zoom_factor` and lands here correctly too.
+        if self.zoom_factor != self.rendered_zoom_factor {
+            self.mouse_position =
+                self.mouse_position * (self.rendered_zoom_factor / self.zoom_factor);
+        }
         crate::fast::retained::begin_frame(self, cx);
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
@@ -10544,6 +10555,43 @@ mod tests {
         })
         .unwrap();
         assert_eq!(seen.get(), Some(point(px(100.), px(60.))));
+    }
+
+    #[gpui::test]
+    fn test_zoom_change_reprojects_the_pointer_for_the_next_frame(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let handle: AnyWindowHandle = window.into();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(100.), px(60.)),
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.set_zoom_factor(2.0);
+            // No pointer event between the zoom change and the draw: the stored pointer is
+            // reprojected into the new frame's coordinates, keeping the same hit-test position.
+            assert_eq!(window.mouse_position(), point(px(100.), px(60.)));
+            window.draw(cx).clear(cx);
+            assert_eq!(window.mouse_position(), point(px(50.), px(30.)));
+
+            // Intervening pointer event after zooming back out: stored in the rendered frame's
+            // coordinates until the next draw reprojects it.
+            window.set_zoom_factor(1.0);
+            window.dispatch_platform_input(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(100.), px(60.)),
+                    ..Default::default()
+                }),
+                cx,
+            );
+            assert_eq!(window.mouse_position(), point(px(50.), px(30.)));
+            window.draw(cx).clear(cx);
+            assert_eq!(window.mouse_position(), point(px(100.), px(60.)));
+        })
+        .unwrap();
     }
 
     #[gpui::test]

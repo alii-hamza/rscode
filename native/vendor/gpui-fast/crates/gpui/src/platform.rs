@@ -4544,7 +4544,7 @@ mod tests {
 
     #[crate::test]
     fn platform_input_handler_scales_bounds_and_points_with_zoom(cx: &mut crate::TestAppContext) {
-        use crate::{point, px, size};
+        use crate::{AppContext as _, point, px, size};
         use std::{cell::Cell, rc::Rc};
 
         struct RecordingHandler {
