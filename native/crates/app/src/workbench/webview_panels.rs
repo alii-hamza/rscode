@@ -314,7 +314,7 @@ impl Workbench {
         let placed = panel.map(|panel| panel.bounds.clone());
         let shown = element.clone();
         #[cfg(target_os = "macos")]
-        let page = webview.filter(|_| element.is_some()).map(Webview::view);
+        let page = webview.filter(|_| element.is_some()).map(|webview| (webview.view(), webview.zoom_cache()));
         div()
             .flex_1()
             .min_h_0()
@@ -326,8 +326,12 @@ impl Workbench {
                             webview::place(view, window, bounds, cx);
                         }
                         #[cfg(target_os = "macos")]
-                        if let Some(page) = &page {
-                            webview::zoom_page(page, window);
+                        if let Some((page, applied_zoom)) = &page {
+                            let zoom = window.zoom_factor();
+                            if applied_zoom.get() != zoom {
+                                webview::zoom_page(page, window);
+                                applied_zoom.set(zoom);
+                            }
                         }
                         if let Some(shown) = &shown {
                             shown.set_background(background, cx);

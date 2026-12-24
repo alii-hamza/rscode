@@ -447,6 +447,46 @@ fn reset_editor_window_restores_configured_zoom_instead_of_main_override(cx: &mu
     assert!(resaved.contains(r#""zoomLevel":null"#));
 }
 
+#[gpui::test]
+fn cross_window_drag_uses_rendered_zoom_before_redraw(cx: &mut TestAppContext) {
+    use gpui::{AppContext as _, point, px};
+
+    let source = cx.add_window(|_, _| gpui::Empty);
+    let target = cx.add_window(|_, _| gpui::Empty);
+    let source_handle: AnyWindowHandle = source.into();
+    let target_handle: AnyWindowHandle = target.into();
+
+    cx.update_window(source_handle, |_, window, cx| {
+        window.set_zoom_factor(2.0);
+        window.draw(cx).clear(cx);
+    })
+    .unwrap();
+    cx.update_window(target_handle, |_, window, cx| {
+        window.set_zoom_factor(0.5);
+        window.draw(cx).clear(cx);
+    })
+    .unwrap();
+
+    // Change both pending zoom factors inside one update so finish_update cannot redraw either window first.
+    let (found, is_outside, source_origin, target_origin) = cx
+        .update_window(source_handle, |_, source_window, cx| {
+            source_window.set_zoom_factor(1.0);
+            let target_origin = target_handle
+                .update(cx, |_, target_window, _| {
+                    target_window.set_zoom_factor(1.0);
+                    target_window.bounds().origin
+                })
+                .unwrap();
+            let rendered_size = source_window.viewport_size().map(|pixels| pixels * (source_window.zoom_factor() / source_window.rendered_zoom_factor()));
+            let is_outside = super::outside(source_window, point(rendered_size.width * 1.25, px(10.)));
+            (super::window_under(source_window, point(px(100.), px(60.)), cx), is_outside, source_window.bounds().origin, target_origin)
+        })
+        .unwrap();
+    let expected = (source_origin + point(px(200.), px(120.)) - target_origin) * 2.0;
+    assert_eq!(found, Some((target_handle, expected)));
+    assert!(is_outside, "point past the rendered viewport is outside even when inside the pending viewport");
+}
+
 /// titlebarPart.ts `IsCompactTitleBarContext`: an editor window's title bar is compact while the window is, which hides
 /// the Command Center and Navigation Controls toggles of its context menu (`!isCompactTitleBar`); the main window's
 /// title bar is never compact.

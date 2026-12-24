@@ -720,7 +720,7 @@ impl Workbench {
                             forward(handle, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers: event.modifiers, click_count: 1 }), cx);
                         }
                         None => {
-                            let screen = window.bounds().origin + event.position * window.zoom_factor();
+                            let screen = window.bounds().origin + event.position * window.rendered_zoom_factor();
                             if let Ok(Some(dragged)) = dragged {
                                 cx.stop_propagation();
                                 let _ = released.update(cx, |workbench, cx| workbench.drop_tab_outside_windows(&dragged, screen, event.modifiers, window, cx));
@@ -747,7 +747,7 @@ impl Workbench {
             return;
         }
         self.editors.activate(dragged.index);
-        let bounds = new_window_bounds(window.bounds(), Some(screen - dragged.offset * window.zoom_factor()));
+        let bounds = new_window_bounds(window.bounds(), Some(screen - dragged.offset * window.rendered_zoom_factor()));
         self.transfer_to_new_window(Transfer::MoveEditor, bounds, cx);
     }
 }
@@ -757,17 +757,19 @@ fn dragging_tab(workbench: &WeakEntity<Workbench>, cx: &App) -> bool {
 }
 
 fn outside(window: &Window, position: Point<Pixels>) -> bool {
-    !Bounds::new(Point::default(), window.viewport_size()).contains(&position)
+    let (zoom, rendered) = (window.zoom_factor(), window.rendered_zoom_factor());
+    let viewport = if zoom == rendered { window.viewport_size() } else { window.viewport_size().map(|pixels| pixels * (zoom / rendered)) };
+    !Bounds::new(Point::default(), viewport).contains(&position)
 }
 
 /// The app's frontmost other window under `position` of `window`, with the position in it.
 fn window_under(window: &Window, position: Point<Pixels>, cx: &mut App) -> Option<(AnyWindowHandle, Point<Pixels>)> {
     // The dragged window's pixels become display pixels, then the target window's own pixels.
-    let screen = window.bounds().origin + position * window.zoom_factor();
+    let screen = window.bounds().origin + position * window.rendered_zoom_factor();
     let own = window.window_handle();
     let stack = cx.window_stack().unwrap_or_else(|| cx.windows());
     stack.into_iter().filter(|handle| *handle != own).find_map(|handle| {
-        let (bounds, zoom) = handle.update(cx, |_, window, _| (window.bounds(), window.zoom_factor())).ok()?;
+        let (bounds, zoom) = handle.update(cx, |_, window, _| (window.bounds(), window.rendered_zoom_factor())).ok()?;
         bounds.contains(&screen).then(|| (handle, (screen - bounds.origin) * (1.0 / zoom)))
     })
 }

@@ -3967,6 +3967,11 @@ impl Window {
         self.zoom_factor
     }
 
+    /// The zoom factor of the frame currently displayed and hit-tested by this window.
+    pub fn rendered_zoom_factor(&self) -> f32 {
+        self.rendered_zoom_factor
+    }
+
     /// Sets the UI zoom factor, which scales the whole window like a zoomed web page: the display
     /// scale is multiplied by it and the viewport divided by it. `1.0` restores the display's
     /// own scale.

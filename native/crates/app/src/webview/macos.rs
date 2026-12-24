@@ -337,6 +337,8 @@ pub struct ClipState {
     hit_rects: RefCell<Vec<NSRect>>,
     /// A GPUI widget over the clip (the notebook find widget): neither drawn over nor pressed, with the clip's size.
     hole: std::cell::Cell<Option<(NSRect, NSSize)>>,
+    /// Last window zoom factor applied via `zoom_page`, skipping the `pageZoom()` getter when unchanged.
+    zoom: std::cell::Cell<f64>,
 }
 
 define_class!(
@@ -379,7 +381,7 @@ impl ClipView {
     /// A hidden clip view over `window` holding `webview`.
     pub fn new(window: &Window, webview: &Webview) -> Retained<Self> {
         let mtm = MainThreadMarker::new().expect("webviews live on the main thread");
-        let this = Self::alloc(mtm).set_ivars(ClipState { hit_rects: RefCell::default(), hole: std::cell::Cell::new(None) });
+        let this = Self::alloc(mtm).set_ivars(ClipState { hit_rects: RefCell::default(), hole: std::cell::Cell::new(None), zoom: std::cell::Cell::new(f64::NAN) });
         // SAFETY: initWithFrame: is NSView's designated initializer, on the object allocated above with its ivars set.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         this.setClipsToBounds(true);
@@ -395,8 +397,11 @@ impl ClipView {
     /// origin, as `hit_rects` are).
     pub fn place(&self, webview: &WKWebView, window: &Window, bounds: Bounds<Pixels>, webview_frame: Bounds<Pixels>, hit_rects: Vec<Bounds<Pixels>>, hole: Option<Bounds<Pixels>>, cx: &mut App) {
         place(self, window, bounds, cx);
-        zoom_page(webview, window);
         let zoom = window.zoom_factor();
+        if self.ivars().zoom.get() != f64::from(zoom) {
+            zoom_page(webview, window);
+            self.ivars().zoom.set(f64::from(zoom));
+        }
         let frame = ns_rect(webview_frame, zoom);
         if webview.frame() != frame {
             webview.setFrame(frame);

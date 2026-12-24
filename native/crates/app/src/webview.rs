@@ -216,6 +216,9 @@ pub struct Webview {
     resources: Rc<Resources>,
     /// Messages for the host page before it posted `webview-ready`, sent in order once it has.
     pending: Option<Vec<String>>,
+    /// Last zoom factor sent to `WKWebView::setPageZoom`, so steady-state prepaints skip the `pageZoom()` read.
+    #[cfg(target_os = "macos")]
+    zoom: Rc<std::cell::Cell<f32>>,
 }
 
 /// The host page and its sibling resources. A Windows checkout reads the copy patched by build-exthost.
@@ -238,7 +241,13 @@ impl Webview {
     pub fn new(window: &gpui::Window, id: &str, origin: &str, extension_id: &str, pre_dir: PathBuf, roots: Vec<files::Resource>, events: UnboundedSender<WebviewEvent>) -> Self {
         let resources = Rc::new(Resources { id: id.to_string(), pre_dir, roots: RefCell::new(roots), events });
         let native = Native::new(window, resources.clone(), host_page_url(id, origin, extension_id));
-        Webview { native, resources, pending: Some(Vec::new()) }
+        Webview {
+            native,
+            resources,
+            pending: Some(Vec::new()),
+            #[cfg(target_os = "macos")]
+            zoom: Rc::new(std::cell::Cell::new(f32::NAN)),
+        }
     }
 
     /// `new`, drawn as an element of the window's content where GPUI composites native views (macOS): the body paints
@@ -254,7 +263,13 @@ impl Webview {
             let _ = cx;
             Native::new(window, resources.clone(), url)
         };
-        Webview { native, resources, pending: Some(Vec::new()) }
+        Webview {
+            native,
+            resources,
+            pending: Some(Vec::new()),
+            #[cfg(target_os = "macos")]
+            zoom: Rc::new(std::cell::Cell::new(f32::NAN)),
+        }
     }
 
     /// The element that shows a webview made by `new_element` on macOS.
@@ -313,6 +328,12 @@ impl Webview {
     /// The native view, for `place` from a paint callback.
     pub fn view(&self) -> View {
         self.native.view()
+    }
+
+    /// Shared cell caching the last window zoom factor synced to this WKWebView via `zoom_page`.
+    #[cfg(target_os = "macos")]
+    pub fn zoom_cache(&self) -> Rc<std::cell::Cell<f32>> {
+        self.zoom.clone()
     }
 
     pub fn hide(&self) {

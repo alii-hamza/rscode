@@ -35,6 +35,35 @@ pub(super) fn apply_zoom(level: f64, window: &mut Window) {
     }
 }
 
+/// Refuses a shared-mode `window.zoomLevel` write whose resolved single-folder config directory or `settings.json`
+/// is a symlink or escapes the opened folder (e.g. a `.rscode` link targeting a file outside the workspace).
+fn ensure_workspace_zoom_path_in_folder(settings: &config::service::Settings) -> Result<(), String> {
+    if settings.workspace.as_ref().is_none_or(|workspace| workspace.file.is_some()) {
+        return Ok(());
+    }
+    let inspected = settings.configuration.inspect("window.zoomLevel", &Overrides::default());
+    if inspected.workspace_folder.value.is_none() && inspected.workspace.value.is_none() {
+        return Ok(());
+    }
+    let Some((folder, _)) = settings.configuration.folders.first() else {
+        return Ok(());
+    };
+    let dir = config::service::folder_config_dir(folder);
+    let file = dir.join("settings.json");
+    let is_link = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink());
+    if is_link(&dir) || is_link(&file) {
+        return Err(format!("Refusing to write 'window.zoomLevel' through symbolic link '{}'.", file.display()));
+    }
+    if dir.exists() {
+        let root = std::fs::canonicalize(folder).map_err(|error| format!("Unable to resolve '{}' ({error}).", folder.display()))?;
+        let target = std::fs::canonicalize(&dir).map_err(|error| format!("Unable to resolve '{}' ({error}).", dir.display()))?;
+        if !target.starts_with(&root) {
+            return Err(format!("Refusing to write 'window.zoomLevel' outside workspace folder '{}'.", folder.display()));
+        }
+    }
+    Ok(())
+}
+
 /// `window.zoomPerWindow` in `settings`, on unless the setting is exactly `false`.
 pub(super) fn zoom_per_window_in(settings: &config::service::Settings) -> bool {
     settings.get_value(Some("window.zoomPerWindow"), &Overrides::default()) != Some(json!(false))
@@ -97,7 +126,10 @@ impl Workbench {
             let before = self.model_creation_options();
             // Matches upstream `updateValue('window.zoomLevel', level)` without a target (sync write, matching other
             // settings commands in this repo; moving writes off the UI thread is a settings-service follow-up).
-            let written = self.settings.lock().unwrap().update_value_derived("window.zoomLevel", Some(&json!(level as i64)));
+            let written = {
+                let mut settings = self.settings.lock().unwrap();
+                ensure_workspace_zoom_path_in_folder(&settings).and_then(|()| settings.update_value_derived("window.zoomLevel", Some(&json!(level as i64))))
+            };
             match written {
                 Ok(change) if !change.is_empty() => self.configuration_changed(&change, before, cx),
                 Ok(_) => {}
@@ -381,5 +413,23 @@ mod tests {
         cx.simulate_mouse_down(point(px(100.), px(60.)), MouseButton::Left, Default::default());
 
         assert_eq!(clicked.get(), Some(point(px(50.), px(30.))), "the platform's position, divided by the zoom factor");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn shared_zoom_refuses_symlinked_folder_config_dir(cx: &mut TestAppContext) {
+        let (workbench, cx) = workbench_with("symlink-config", "{}", Some(r#"{ "window.zoomPerWindow": false, "window.zoomLevel": 2 }"#), cx);
+        let folder = workbench.read_with(cx, |workbench, _| workbench.settings.lock().unwrap().workspace.as_ref().unwrap().folders[0].fs_path().to_path_buf());
+        let outside = folder.parent().unwrap().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let outside_settings = outside.join("settings.json");
+        std::fs::write(&outside_settings, "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join(".rscode")).unwrap();
+
+        let outcome = workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("workbench.action.zoomIn", Vec::new(), window, cx));
+        cx.run_until_parked();
+        assert!(matches!(outcome, crate::commands::Outcome::Ready(Err(_))));
+        assert_eq!(std::fs::read_to_string(&outside_settings).unwrap(), "{}");
+        assert_eq!(zoom(cx, &workbench).0, 2.);
     }
 }
